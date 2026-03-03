@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "OtWap.Server": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:8080",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "WHATSAPP__BRIDGEURL": "http://localhost:3001"
+      }
+    }
+  }
+}

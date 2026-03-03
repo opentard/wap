@@ -1,0 +1,31 @@
+version: "3.8"
+services:
+  wa-bridge:
+    build:
+      context: ./sidecar
+      dockerfile: Dockerfile
+    ports:
+      - "3001:3001"
+    environment:
+      - PORT=3001
+      - WEBHOOK_URL=http://ot-wap:8080
+    volumes:
+      - wa-auth-state:/app/auth_state
+      - wa-media-cache:/app/media_cache
+    restart: unless-stopped
+
+  ot-wap:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - WHATSAPP__BRIDGEURL=http://wa-bridge:3001
+    depends_on:
+      - wa-bridge
+    restart: unless-stopped
+
+volumes:
+  wa-auth-state:
+  wa-media-cache:

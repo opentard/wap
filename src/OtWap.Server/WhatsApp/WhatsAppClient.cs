@@ -25,7 +25,7 @@ public class WhatsAppClient : IWhatsAppClient
 
         var response = await _http.PostAsJsonAsync(
             "api/messages/send-text", payload, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureBridgeSuccessAsync(response, cancellationToken);
 
         return await response.Content.ReadFromJsonAsync<SendMessageResponse>(cancellationToken: cancellationToken)
             ?? throw new InvalidOperationException("Empty response from bridge");
@@ -43,7 +43,7 @@ public class WhatsAppClient : IWhatsAppClient
 
         var response = await _http.PostAsJsonAsync(
             "api/messages/send-media", payload, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureBridgeSuccessAsync(response, cancellationToken);
 
         return await response.Content.ReadFromJsonAsync<SendMessageResponse>(cancellationToken: cancellationToken)
             ?? throw new InvalidOperationException("Empty response from bridge");
@@ -61,7 +61,7 @@ public class WhatsAppClient : IWhatsAppClient
 
         var response = await _http.PostAsJsonAsync(
             "api/messages/send-media-by-id", payload, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureBridgeSuccessAsync(response, cancellationToken);
 
         return await response.Content.ReadFromJsonAsync<SendMessageResponse>(cancellationToken: cancellationToken)
             ?? throw new InvalidOperationException("Empty response from bridge");
@@ -81,7 +81,7 @@ public class WhatsAppClient : IWhatsAppClient
         content.Add(new StringContent(fileName), "fileName");
 
         var response = await _http.PostAsync("api/media/upload", content, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureBridgeSuccessAsync(response, cancellationToken);
 
         return await response.Content.ReadFromJsonAsync<MediaUploadResponse>(cancellationToken: cancellationToken)
             ?? throw new InvalidOperationException("Empty response from bridge");
@@ -91,8 +91,11 @@ public class WhatsAppClient : IWhatsAppClient
         string mediaId,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync($"api/media/{mediaId}/download", cancellationToken);
-        response.EnsureSuccessStatusCode();
+        // Escape before interpolating: an unescaped id containing %2f (or ../) is decoded by the
+        // sidecar's router into path separators and walks out of the media cache directory.
+        var response = await _http.GetAsync(
+            $"api/media/{Uri.EscapeDataString(mediaId)}/download", cancellationToken);
+        await EnsureBridgeSuccessAsync(response, cancellationToken);
 
         var data = await response.Content.ReadAsByteArrayAsync(cancellationToken);
         var mime = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
@@ -111,7 +114,7 @@ public class WhatsAppClient : IWhatsAppClient
 
         var response = await _http.PostAsJsonAsync(
             "api/messages/send-group-text", payload, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureBridgeSuccessAsync(response, cancellationToken);
 
         return await response.Content.ReadFromJsonAsync<SendMessageResponse>(cancellationToken: cancellationToken)
             ?? throw new InvalidOperationException("Empty response from bridge");
@@ -120,14 +123,65 @@ public class WhatsAppClient : IWhatsAppClient
     public async Task<IReadOnlyList<GroupInfo>> ListGroupsAsync(
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetFromJsonAsync<JsonElement>(
-            "api/groups", cancellationToken: cancellationToken);
+        var response = await _http.GetAsync("api/groups", cancellationToken);
+        await EnsureBridgeSuccessAsync(response, cancellationToken);
 
-        if (response.TryGetProperty("data", out var data))
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(cancellationToken: cancellationToken);
+        if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("data", out var data))
         {
             return data.Deserialize<List<GroupInfo>>() ?? [];
         }
 
         return [];
     }
+
+    /// <summary>
+    /// Throws with the bridge's own error text attached.
+    /// <para>
+    /// <c>EnsureSuccessStatusCode()</c> discards the response body, so a real explanation from the
+    /// sidecar ("WhatsApp not connected", "Media not found in cache") reached the MCP client as the
+    /// generic "An error occurred invoking 'X'." and left the caller with nothing to act on.
+    /// </para>
+    /// </summary>
+    private static async Task EnsureBridgeSuccessAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        var detail = TryReadErrorField(body) ?? Truncate(body, 500);
+
+        throw new HttpRequestException(
+            $"WhatsApp bridge returned {(int)response.StatusCode} {response.ReasonPhrase}" +
+            (string.IsNullOrWhiteSpace(detail) ? "." : $": {detail}"),
+            null,
+            response.StatusCode);
+    }
+
+    private static string? TryReadErrorField(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("error", out var error))
+            {
+                return error.GetString();
+            }
+        }
+        catch (JsonException)
+        {
+            // Not JSON — fall back to the raw body.
+        }
+
+        return null;
+    }
+
+    private static string Truncate(string value, int max) =>
+        value.Length <= max ? value : value[..max] + "…";
 }

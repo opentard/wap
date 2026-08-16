@@ -13,6 +13,9 @@ project.lock.json
 # Node.js
 node_modules/
 
+# Secrets — docker compose reads WAP_WEBHOOK_TOKEN from here
+.env
+
 # Sidecar runtime data
 auth_state/
 media_cache/

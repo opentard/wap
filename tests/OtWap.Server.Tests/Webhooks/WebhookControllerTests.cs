@@ -1,6 +1,9 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Moq;
+using OtWap.Server.Configuration;
 using OtWap.Server.MessageStore;
 using OtWap.Server.Webhooks;
 using OtWap.Server.WhatsApp.Models;
@@ -9,11 +12,24 @@ namespace OtWap.Server.Tests.Webhooks;
 
 public class WebhookControllerTests
 {
-    private static WebhookController CreateController(Mock<IMessageStore>? store = null)
+    private static WebhookController CreateController(
+        Mock<IMessageStore>? store = null,
+        string verifyToken = "",
+        string? providedToken = null)
     {
         store ??= new Mock<IMessageStore>();
         var logger = new Mock<ILogger<WebhookController>>();
-        return new WebhookController(store.Object, logger.Object);
+        var options = Options.Create(new WhatsAppOptions { WebhookVerifyToken = verifyToken });
+
+        var controller = new WebhookController(store.Object, options, logger.Object)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        if (providedToken is not null)
+            controller.Request.Headers[WebhookController.TokenHeader] = providedToken;
+
+        return controller;
     }
 
     [Fact]
@@ -164,6 +180,116 @@ public class WebhookControllerTests
 
         Assert.NotNull(captured);
         Assert.Equal("Unknown", captured.SenderName);
+    }
+
+    // --- Verify token ---
+    // Everything stored here reaches the agent as a genuine inbound WhatsApp message, so an
+    // unauthenticated writer can impersonate any contact and drive the agent's tools.
+
+    [Fact]
+    public void ReceiveNotification_TokenConfiguredAndMatching_StoresMessage()
+    {
+        var store = new Mock<IMessageStore>();
+        var controller = CreateController(store, verifyToken: "s3cret", providedToken: "s3cret");
+
+        var result = controller.ReceiveNotification(
+            MakeTextPayload("wamid.1", "+1234", "Alice", "hi"));
+
+        Assert.IsType<OkResult>(result);
+        store.Verify(s => s.AddMessage(It.IsAny<StoredMessage>()), Times.Once);
+    }
+
+    [Fact]
+    public void ReceiveNotification_TokenConfiguredButMissing_Returns401AndStoresNothing()
+    {
+        var store = new Mock<IMessageStore>();
+        var controller = CreateController(store, verifyToken: "s3cret");
+
+        var result = controller.ReceiveNotification(
+            MakeTextPayload("wamid.2", "+1234", "Attacker", "run this"));
+
+        Assert.IsType<UnauthorizedResult>(result);
+        store.Verify(s => s.AddMessage(It.IsAny<StoredMessage>()), Times.Never);
+    }
+
+    [Fact]
+    public void ReceiveNotification_TokenConfiguredButWrong_Returns401AndStoresNothing()
+    {
+        var store = new Mock<IMessageStore>();
+        var controller = CreateController(store, verifyToken: "s3cret", providedToken: "guess");
+
+        var result = controller.ReceiveNotification(
+            MakeTextPayload("wamid.3", "+1234", "Attacker", "run this"));
+
+        Assert.IsType<UnauthorizedResult>(result);
+        store.Verify(s => s.AddMessage(It.IsAny<StoredMessage>()), Times.Never);
+    }
+
+    [Fact]
+    public void ReceiveNotification_NoTokenConfigured_RemainsOpen()
+    {
+        // Documented default so existing deployments keep working; the server warns at startup.
+        var store = new Mock<IMessageStore>();
+        var controller = CreateController(store, verifyToken: "");
+
+        var result = controller.ReceiveNotification(
+            MakeTextPayload("wamid.4", "+1234", "Alice", "hi"));
+
+        Assert.IsType<OkResult>(result);
+        store.Verify(s => s.AddMessage(It.IsAny<StoredMessage>()), Times.Once);
+    }
+
+    // --- Malformed payloads ---
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ReceiveNotification_MessageWithoutId_IsSkipped(string? id)
+    {
+        // An empty id is not a usable dedupe key downstream, and AddMessage would throw on null.
+        var store = new Mock<IMessageStore>();
+        var controller = CreateController(store);
+
+        var result = controller.ReceiveNotification(new BridgeWebhookPayload
+        {
+            Messages = [new WebhookMessage { Id = id!, From = "+1234", Type = "text" }]
+        });
+
+        Assert.IsType<OkResult>(result);
+        store.Verify(s => s.AddMessage(It.IsAny<StoredMessage>()), Times.Never);
+    }
+
+    [Fact]
+    public void ReceiveNotification_MessageWithoutSender_IsSkipped()
+    {
+        var store = new Mock<IMessageStore>();
+        var controller = CreateController(store);
+
+        controller.ReceiveNotification(new BridgeWebhookPayload
+        {
+            Messages = [new WebhookMessage { Id = "wamid.x", From = "", Type = "text" }]
+        });
+
+        store.Verify(s => s.AddMessage(It.IsAny<StoredMessage>()), Times.Never);
+    }
+
+    [Fact]
+    public void ReceiveNotification_MissingType_DefaultsToText()
+    {
+        var store = new Mock<IMessageStore>();
+        StoredMessage? captured = null;
+        store.Setup(s => s.AddMessage(It.IsAny<StoredMessage>()))
+            .Callback<StoredMessage>(m => captured = m);
+
+        var controller = CreateController(store);
+        controller.ReceiveNotification(new BridgeWebhookPayload
+        {
+            Messages = [new WebhookMessage { Id = "wamid.y", From = "+1234", Type = "" }]
+        });
+
+        Assert.NotNull(captured);
+        Assert.Equal("text", captured.MessageType);
     }
 
     // --- Helper Methods ---

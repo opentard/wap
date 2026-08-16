@@ -8,6 +8,11 @@ public class InMemoryMessageStore : IMessageStore
 
     public void AddMessage(StoredMessage message)
     {
+        // An id-less message would key on "" and, because TryAdd never overwrites, that one entry
+        // would then swallow every later id-less message for the lifetime of the process.
+        if (string.IsNullOrWhiteSpace(message.MessageId))
+            return;
+
         _messages.TryAdd(message.MessageId, message);
     }
 

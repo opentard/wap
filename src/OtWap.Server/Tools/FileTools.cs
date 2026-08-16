@@ -57,7 +57,7 @@ public class FileTools
         string fileName,
         CancellationToken cancellationToken = default)
     {
-        var bytes = Convert.FromBase64String(base64Content);
+        var bytes = ToolArguments.ParseBase64(base64Content, nameof(base64Content));
         var upload = await _client.UploadMediaAsync(bytes, mimeType, fileName, cancellationToken);
 
         var mediaType = MimeTypeToMediaType(mimeType);
@@ -101,7 +101,7 @@ public class FileTools
         [Description("Optional ISO 8601 timestamp to only return messages after this time")]
         string? since = null)
     {
-        var sinceDate = since is not null ? DateTimeOffset.Parse(since) : (DateTimeOffset?)null;
+        var sinceDate = ToolArguments.ParseSince(since);
         var messages = _store.GetMessages(fromPhoneNumber, sinceDate)
             .Where(m => m.MediaId is not null)
             .ToList();

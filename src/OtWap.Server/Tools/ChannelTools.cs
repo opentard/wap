@@ -51,7 +51,7 @@ public class ChannelTools
         [Description("Optional ISO 8601 timestamp to only return messages after this time")]
         string? since = null)
     {
-        var sinceDate = since is not null ? DateTimeOffset.Parse(since) : (DateTimeOffset?)null;
+        var sinceDate = ToolArguments.ParseSince(since);
         var messages = _store.GetGroupMessages(groupId, sinceDate);
         return JsonSerializer.Serialize(new { count = messages.Count, messages });
     }

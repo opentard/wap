@@ -29,6 +29,9 @@ builder.Services.AddHttpClient("BridgeClient", (sp, client) =>
 // In-memory message store (singleton — survives across requests)
 builder.Services.AddSingleton<IMessageStore, InMemoryMessageStore>();
 
+// Applies the retention policy so the store does not grow without bound
+builder.Services.AddHostedService<MessageRetentionWorker>();
+
 // MCP server with HTTP transport
 builder.Services
     .AddMcpServer(options =>
@@ -55,6 +58,16 @@ app.MapControllers();
 
 // Health check
 app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
+
+if (string.IsNullOrEmpty(
+        app.Services.GetRequiredService<IOptions<WhatsAppOptions>>().Value.WebhookVerifyToken))
+{
+    app.Services.GetRequiredService<ILoggerFactory>()
+        .CreateLogger("OtWap.Startup")
+        .LogWarning(
+            "WHATSAPP__WEBHOOKVERIFYTOKEN is not set — /webhooks/whatsapp accepts unauthenticated " +
+            "message injection from anyone who can reach this server.");
+}
 
 app.Run();
 

@@ -193,7 +193,7 @@ public class WhatsAppClientTests
                 {
                     data = new[]
                     {
-                        new { id = "g1", name = "Group One", admin = "admin1" },
+                        new { id = "g1", name = "Group One", admin = (string?)"admin1" },
                         new { id = "g2", name = "Group Two", admin = (string?)null }
                     }
                 })

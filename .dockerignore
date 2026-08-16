@@ -7,3 +7,7 @@
 .claude/
 *.md
 *.sln.DotSettings*
+.env
+.env.*
+auth_state/
+media_cache/

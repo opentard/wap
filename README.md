@@ -54,24 +54,52 @@ You'll need [Docker](https://www.docker.com/). If you don't have it installed, w
 docker compose up --build
 ```
 
-That's it. Both services start, volumes are created for auth persistence and media cache. The MCP server listens on port **8080**, the bridge on port **3001**.
+Both services start and volumes are created for auth persistence and media cache. The MCP server
+listens on **127.0.0.1:8080**. The bridge is **not** published to the host — see Security below.
+
+### Set a webhook token first
+
+Before that first `docker compose up`, put a shared secret in a `.env` file next to
+`docker-compose.yml`:
+
+```bash
+echo "WAP_WEBHOOK_TOKEN=$(openssl rand -hex 32)" >> .env
+```
+
+Compose wires it to both services. Skip it and `/webhooks/whatsapp` accepts unauthenticated
+message injection — anything posted there is handed to your AI client as a genuine inbound
+WhatsApp message, from any sender the poster cares to claim.
 
 ### First-Time Authentication
 
-1. Connect your MCP client to `http://localhost:8080/mcp`
-2. Call the `GetWhatsAppQrCode` tool (or visit `http://localhost:3001/api/auth/qr` if you prefer doing things manually)
+1. Connect your MCP client to `http://127.0.0.1:8080/mcp` (Streamable HTTP — a legacy-SSE client
+   wants `http://127.0.0.1:8080/mcp/sse` instead; a plain `GET /mcp` returns 404)
+2. Call the `GetWhatsAppQrCode` tool
 3. Scan the QR code with your WhatsApp mobile app
 4. The session persists across restarts via Docker volumes — you only do this once
+
+The bridge's own `/api/auth/qr` endpoint still exists, but it is no longer reachable from the host
+by design: anyone who can read that QR can pair themselves to your WhatsApp account.
 
 ### Health Checks
 
 ```bash
 # MCP server
-curl http://localhost:8080/health
+curl http://127.0.0.1:8080/health
 
-# Bridge
-curl http://localhost:3001/health
+# Bridge (internal-only, so ask from inside the network)
+docker compose exec wa-bridge node -e "fetch('http://127.0.0.1:3001/health').then(r=>r.text()).then(console.log)"
 ```
+
+## Security
+
+- **The bridge is unauthenticated by design and therefore unpublished.** Reaching port 3001 means
+  being able to steal the pairing QR, force a logout, or send messages as you. Do not add a `ports:`
+  entry for it.
+- **ot-wap is bound to loopback.** The MCP endpoint has no auth of its own.
+- **Set `WAP_WEBHOOK_TOKEN`.** It is the only thing stopping forged inbound messages.
+- `send-media` accepts `http(s)` URLs only — Baileys treats a bare path as a local file, so an
+  unrestricted value would let a caller mail your server's files to a WhatsApp contact.
 
 ## Running Without Docker
 
@@ -80,7 +108,8 @@ For developers who enjoy making things harder for themselves:
 ```bash
 # Terminal 1 — Start the bridge
 cd sidecar
-npm install
+npm ci        # package-lock.json is committed; the Docker build uses `npm ci` too
+npm test      # optional: helper unit tests
 node index.js
 
 # Terminal 2 — Start the MCP server
@@ -92,10 +121,15 @@ dotnet run --project src/OtWap.Server
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `WHATSAPP__BRIDGEURL` | `http://localhost:3001` | Bridge sidecar URL |
+| `WHATSAPP__WEBHOOKVERIFYTOKEN` | *(empty)* | Required `X-Webhook-Token` value; empty disables the check |
+| `WHATSAPP__MESSAGERETENTIONHOURS` | `24` | How long received messages stay in memory |
+| `WHATSAPP__RETENTIONSWEEPMINUTES` | `30` | Retention sweep interval |
 | `PORT` | `3001` | Bridge listen port |
 | `WEBHOOK_URL` | `http://localhost:8080` | Where the bridge forwards inbound messages |
+| `WEBHOOK_TOKEN` | *(empty)* | Token the bridge sends; must match `WHATSAPP__WEBHOOKVERIFYTOKEN` |
 | `AUTH_STATE_DIR` | `./auth_state` | Baileys session persistence directory |
 | `MEDIA_CACHE_DIR` | `./media_cache` | Temporary media file cache (auto-cleaned every 24h) |
+| `MAX_MEDIA_BYTES` | `67108864` | Largest inbound attachment cached (64 MiB) |
 
 ## Data Flow
 
@@ -127,7 +161,7 @@ Full test coverage across client, store, tools, webhooks, and auth. Tests use xU
 
 - **C# / ASP.NET Core 8.0** — MCP server
 - **ModelContextProtocol.AspNetCore** — MCP protocol implementation
-- **Node.js 18+** — Bridge runtime
+- **Node.js 20+** — Bridge runtime (the image ships Node 22; Baileys 6.7 requires >=20)
 - **@whiskeysockets/baileys** — WhatsApp Web protocol (reverse-engineered by humans, to be fair — credit where it's due)
 - **Docker Compose** — Orchestration
 - **xUnit + Moq** — Testing

@@ -19,4 +19,11 @@ FROM base AS final
 WORKDIR /app
 COPY --from=publish /app/publish .
 ENV ASPNETCORE_URLS=http://+:8080
+
+# Drop root: nothing here needs privileges, and the process handles untrusted webhook input.
+# ($APP_UID is the non-root uid the dotnet base images define.)
+USER $APP_UID
+
+# No HEALTHCHECK here: the aspnet runtime image ships no curl or wget to probe with. The
+# /health endpoint is served for external probes (a reverse proxy, an orchestrator) to call.
 ENTRYPOINT ["dotnet", "OtWap.Server.dll"]

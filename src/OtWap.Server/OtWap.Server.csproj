@@ -8,7 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="0.1.0-preview.15" />
+    <!-- 0.1.0-preview.15 was never published; NuGet silently floated the build to 0.2.0-preview.1
+         (NU1603). Pin the version that actually resolves so builds are reproducible, and keep it
+         in step with the ModelContextProtocol client version apex consumes. -->
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="0.2.0-preview.1" />
     <PackageReference Include="Microsoft.Extensions.Http" Version="8.0.1" />
   </ItemGroup>
 

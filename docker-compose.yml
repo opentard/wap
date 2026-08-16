@@ -1,14 +1,27 @@
-version: "3.8"
+# Standalone ot-wap stack: bridge + MCP server, no agent.
+#
+# The sibling apex repo has its own compose file that builds THIS repo as part of a three-service
+# stack. Run one or the other, not both: they are separate compose projects, so each gets its own
+# volumes and therefore its own independent WhatsApp session (two QR scans, two linked devices).
+# The explicit project name below keeps that boundary stable regardless of directory name, and
+# OT_WAP_PORT lets you move this stack's host port if you really do want both up at once.
+name: ot-wap
+
 services:
   wa-bridge:
     build:
       context: ./sidecar
       dockerfile: Dockerfile
-    ports:
-      - "3001:3001"
+    # Deliberately NOT published to the host. None of the bridge's endpoints are authenticated:
+    # anyone who could reach them could read the pairing QR and hijack the WhatsApp session, force
+    # a logout, or send messages as you. ot-wap reaches it over the compose network instead, and
+    # the QR is available through the GetWhatsAppQrCode MCP tool.
+    expose:
+      - "3001"
     environment:
       - PORT=3001
       - WEBHOOK_URL=http://ot-wap:8080
+      - WEBHOOK_TOKEN=${WAP_WEBHOOK_TOKEN:-}
     volumes:
       - wa-auth-state:/app/auth_state
       - wa-media-cache:/app/media_cache
@@ -18,10 +31,13 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    # Bound to loopback: the MCP endpoint has no authentication of its own, so publishing it on
+    # 0.0.0.0 would hand the whole LAN control of the WhatsApp account.
     ports:
-      - "8080:8080"
+      - "127.0.0.1:${OT_WAP_PORT:-8080}:8080"
     environment:
       - WHATSAPP__BRIDGEURL=http://wa-bridge:3001
+      - WHATSAPP__WEBHOOKVERIFYTOKEN=${WAP_WEBHOOK_TOKEN:-}
     depends_on:
       - wa-bridge
     restart: unless-stopped
